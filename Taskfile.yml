@@ -1,0 +1,96 @@
+version: '3'
+
+vars:
+  BIN: tt
+  WEB_DIR: web
+  GO_PACKAGES: ./cmd/... ./internal/...
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+
+tasks:
+  build:
+    desc: Build the SPA into internal/web/dist and the tt binary
+    deps: [web:build]
+    cmds:
+      - go build -ldflags "-X main.version={{.VERSION}}" -o {{.BIN}} ./cmd
+
+  serve:
+    desc: Run the server; extra flags go after --
+    cmds:
+      - go run ./cmd serve {{.CLI_ARGS}}
+
+  init:
+    desc: Create the task tree and the agent block; extra flags go after --
+    cmds:
+      - go run ./cmd init {{.CLI_ARGS}}
+
+  test:
+    desc: Run the Go and frontend test suites
+    deps: [web:build]
+    cmds:
+      - go test {{.GO_PACKAGES}}
+      - npm --prefix {{.WEB_DIR}} run test
+
+  vet:
+    desc: Run go vet
+    deps: [web:build]
+    cmds:
+      - go vet {{.GO_PACKAGES}}
+
+  fmt:
+    desc: Format Go sources
+    cmds:
+      - gofmt -w ./cmd ./internal
+
+  fmt:check:
+    desc: Fail when a Go source is not gofmt-ed
+    cmds:
+      - test -z "$(gofmt -l ./cmd ./internal)"
+
+  mod:
+    desc: Fail when go.mod/go.sum are out of date
+    cmds:
+      - go mod tidy -diff
+
+  check:
+    desc: CI parity — format, vet, go.mod, tests, frontend checks, build
+    deps: [fmt:check, vet, mod, test, web:typecheck, web:lint]
+    cmds:
+      - task: build
+
+  web:build:
+    desc: Build the SPA into internal/web/dist
+    run: once
+    cmds:
+      - npm --prefix {{.WEB_DIR}} run build
+
+  web:typecheck:
+    desc: Typecheck the frontend
+    cmds:
+      - npm --prefix {{.WEB_DIR}} run typecheck
+
+  web:lint:
+    desc: Lint the frontend
+    cmds:
+      - npm --prefix {{.WEB_DIR}} run lint
+
+  web:test:
+    desc: Run the frontend tests
+    cmds:
+      - npm --prefix {{.WEB_DIR}} run test
+
+  web:dev:
+    desc: Run the Vite dev server
+    cmds:
+      - npm --prefix {{.WEB_DIR}} run dev
+
+  setup:
+    desc: Install frontend dependencies from the lockfile
+    cmds:
+      - npm --prefix {{.WEB_DIR}} ci
+
+  clean:
+    desc: Remove the binary and the built SPA
+    cmds:
+      - rm -f {{.BIN}}
+      - rm -rf internal/web/dist
