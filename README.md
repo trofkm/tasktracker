@@ -4,6 +4,8 @@ Tiny dead-simple filesystem-based task tracker.
 
 Tasks are folders, status is the folder name.
 
+![the board](docs/board.png)
+
 ## Layout
 
 ```
