@@ -96,7 +96,7 @@ func writeFile(t *testing.T, path, content string) {
 func prepareTree(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	for _, status := range []string{"todo", "in-progress", "done", "postponed"} {
+	for _, status := range []string{"backlog", "todo", "in-progress", "done", "postponed"} {
 		if err := os.MkdirAll(filepath.Join(root, status), 0o755); err != nil {
 			t.Fatalf("create status folder: %v", err)
 		}

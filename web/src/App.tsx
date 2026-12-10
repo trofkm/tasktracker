@@ -4,7 +4,6 @@ import {
   DragOverlay,
   KeyboardSensor,
   PointerSensor,
-  closestCorners,
   useSensor,
   useSensors,
   type DragEndEvent,
@@ -19,7 +18,7 @@ import { attachEventStream } from './events'
 import { FilterBar } from './FilterBar'
 import { filterTasks } from './filters'
 import { allTasks, findTask, moveWarnings } from './relations'
-import { resolveDrop } from './dnd'
+import { boardCollision, resolveDrop } from './dnd'
 import { taskIDFromSortableID } from './dndIds'
 import { TaskCardPreview } from './TaskCard'
 import { TaskDialog } from './TaskDialog'
@@ -28,6 +27,7 @@ import { useBoardFilters } from './useBoardFilters'
 import { useTaskRoute } from './useTaskRoute'
 
 const COLUMN_TITLES: Record<Status, string> = {
+  backlog: 'Backlog',
   todo: 'Todo',
   'in-progress': 'In progress',
   done: 'Done',
@@ -227,7 +227,7 @@ export function App() {
 
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCorners}
+        collisionDetection={boardCollision}
         onDragStart={({ active }) => {
           setHoveredId(null)
           setDraggingID(taskIDFromSortableID(String(active.id)))
@@ -235,7 +235,10 @@ export function App() {
         onDragCancel={() => setDraggingID(null)}
         onDragEnd={handleDragEnd}
       >
-        <main className="board">
+        <main
+          className="board"
+          style={{ gridTemplateColumns: `repeat(${TASK_STATUSES.length}, minmax(220px, 1fr))` }}
+        >
           <FilterBar
             filter={filter}
             tasks={tasks}

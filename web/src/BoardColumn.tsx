@@ -60,7 +60,6 @@ export function BoardColumn({
                 task={task}
                 disabled={disabled}
                 highlighted={highlightedIds?.has(task.id) ?? false}
-                dimmed={highlightedIds !== null && !highlightedIds.has(task.id)}
                 onOpen={onOpenTask}
                 onHover={onHoverTask}
               />

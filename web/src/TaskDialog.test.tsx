@@ -42,6 +42,79 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+describe('TaskDialog create with attachments', () => {
+  it('stages a picked file and sends the token with the new task', async () => {
+    const saved = makeTask({ id: 'TASK-0009', status: 'todo', title: 'New' })
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (url.startsWith('/api/uploads/')) {
+        return jsonResponse({ names: ['shot.png'] }, 201)
+      }
+      if (url === '/api/tasks' && init?.method === 'POST') {
+        return jsonResponse(saved, 201)
+      }
+      return jsonResponse({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const onSaved = vi.fn()
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskDialog mode="create" status="todo" tasks={[]} onClose={() => {}} onSaved={onSaved} />
+      </QueryClientProvider>,
+    )
+
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Title'), 'New')
+
+    const file = new File([new Uint8Array([1, 2, 3])], 'shot.png', { type: 'image/png' })
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [file] } })
+    expect(await screen.findByText('shot.png')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalled())
+
+    const stageCall = fetchMock.mock.calls.find(([input]) => String(input).startsWith('/api/uploads/'))
+    expect(stageCall).toBeTruthy()
+    const createCall = fetchMock.mock.calls.find(([input, init]) => String(input) === '/api/tasks' && init?.method === 'POST')
+    const payload = JSON.parse(String(createCall?.[1]?.body)) as Record<string, unknown>
+    expect(payload).toMatchObject({ title: 'New' })
+    expect(String(payload.stage)).toMatch(/^[0-9a-f]{32}$/)
+  })
+
+  it('drops a staged file the server already lost', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (url.startsWith('/api/uploads/') && init?.method === 'DELETE') {
+        return jsonResponse({ error: 'task not found', code: 'not_found' }, 404)
+      }
+      if (url.startsWith('/api/uploads/')) {
+        return jsonResponse({ names: ['shot.png'] }, 201)
+      }
+      return jsonResponse({})
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskDialog mode="create" status="todo" tasks={[]} onClose={() => {}} onSaved={() => {}} />
+      </QueryClientProvider>,
+    )
+
+    const file = new File([new Uint8Array([1])], 'shot.png', { type: 'image/png' })
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [file] } })
+    expect(await screen.findByText('shot.png')).toBeInTheDocument()
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(screen.queryByText('shot.png')).not.toBeInTheDocument())
+  })
+})
+
 describe('TaskDialog conflict flow', () => {
   it('retries with the server version on overwrite', async () => {
     const initial = makeTask({ id: 'TASK-0001', status: 'todo', title: 'Original', version: 'v1' })

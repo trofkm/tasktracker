@@ -1,12 +1,8 @@
+import { TASK_STATUSES } from './taskFields'
 import type { Board, Status, Task } from './types'
 
 export function allTasks(board: Board): Task[] {
-  return [
-    ...board.columns.todo,
-    ...board.columns['in-progress'],
-    ...board.columns.done,
-    ...board.columns.postponed,
-  ]
+  return TASK_STATUSES.flatMap((status) => board.columns[status] ?? [])
 }
 
 export function findTask(tasks: readonly Task[], id: string): Task | undefined {

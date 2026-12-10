@@ -24,6 +24,17 @@ tasks:
     cmds:
       - go run ./cmd init {{.CLI_ARGS}}
 
+  install:
+    desc: Build and install tt into GOBIN (or GOPATH/bin)
+    deps: [build]
+    cmds:
+      - |
+        target="$(go env GOBIN)"
+        [ -n "$target" ] || target="$(go env GOPATH)/bin"
+        mkdir -p "$target"
+        install -m 755 {{.BIN}} "$target/{{.BIN}}"
+        echo "installed $target/{{.BIN}}"
+
   test:
     desc: Run the Go and frontend test suites
     deps: [web:build]

@@ -89,6 +89,8 @@ export interface CreateTaskInput {
   status: Status
   parent?: string
   blockedBy?: string[]
+  /** Upload token whose staged files move into the new task folder. */
+  stage?: string
 }
 
 export function createTask(input: CreateTaskInput): Promise<Task> {
@@ -135,12 +137,24 @@ export function attachmentURL(taskID: string, name: string): string {
   return `/api/tasks/${encodeURIComponent(taskID)}/files/${encodeURIComponent(name)}`
 }
 
+export function stagedAttachmentURL(token: string, name: string): string {
+  return `/api/uploads/${encodeURIComponent(token)}/${encodeURIComponent(name)}`
+}
+
 export async function uploadAttachments(taskID: string, files: File[]): Promise<string[]> {
+  return uploadFiles(`/api/tasks/${encodeURIComponent(taskID)}/attachments`, files)
+}
+
+export async function stageAttachments(token: string, files: File[]): Promise<string[]> {
+  return uploadFiles(`/api/uploads/${encodeURIComponent(token)}`, files)
+}
+
+async function uploadFiles(url: string, files: File[]): Promise<string[]> {
   const form = new FormData()
   for (const file of files) {
     form.append('file', file, file.name)
   }
-  const response = await fetch(`/api/tasks/${encodeURIComponent(taskID)}/attachments`, {
+  const response = await fetch(url, {
     method: 'POST',
     headers: { Accept: 'application/json' },
     body: form,
@@ -154,6 +168,13 @@ export async function uploadAttachments(taskID: string, files: File[]): Promise<
 
 export async function deleteAttachment(taskID: string, name: string): Promise<void> {
   await request<void>(`/api/tasks/${encodeURIComponent(taskID)}/files/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' },
+  })
+}
+
+export function deleteStagedAttachment(token: string, name: string): Promise<void> {
+  return request<void>(stagedAttachmentURL(token, name), {
     method: 'DELETE',
     headers: { Accept: 'application/json' },
   })

@@ -28,7 +28,7 @@ var ErrBrokenAgentBlock = errors.New("AGENTS.md has an incomplete tasktracker bl
 
 const agentBlockTemplate = `## Tasks
 
-Tasks live in ~{{root}}/~. Status = folder: ~todo~, ~in-progress~, ~done~, ~postponed~.
+Tasks live in ~{{root}}/~. Status = folder: ~backlog~, ~todo~, ~in-progress~, ~done~, ~postponed~.
 Each task is a ~TASK-NNNN/~ folder with ~desc.md~ (YAML frontmatter + markdown) and attachments.
 
 - Find tasks: ~ls {{root}}/todo~.

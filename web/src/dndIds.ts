@@ -23,3 +23,14 @@ export function statusFromDroppableID(id: string): Status | null {
   }
   return id.slice(columnPrefix.length) as Status
 }
+
+// statusOfDroppableID is the column of a droppable: the column itself or a card
+// inside it.
+export function statusOfDroppableID(id: string): Status | null {
+  const column = statusFromDroppableID(id)
+  if (column) {
+    return column
+  }
+  const index = id.indexOf(sortableSeparator)
+  return index < 0 ? null : (id.slice(0, index) as Status)
+}

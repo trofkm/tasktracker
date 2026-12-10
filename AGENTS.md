@@ -19,7 +19,7 @@ The block between `<!-- tasktracker:start -->` and `<!-- tasktracker:end -->` is
 - Go 1.27.3, module `tasktracker`, single binary `tt`.
 - Standard library `net/http` with Go 1.22+ route patterns. CLI on `github.com/spf13/cobra`. Third-party Go dependencies: only `github.com/spf13/cobra`, `github.com/fsnotify/fsnotify`, and `gopkg.in/yaml.v3`. Add another only when the standard library genuinely cannot do the job.
 - No database. No in-memory state that cannot be rebuilt from the disk tree. The store builds its index by a full scan at start and rereads on external changes; delete everything in memory and the app must still come up correctly from files.
-- Four fixed statuses: `todo`, `in-progress`, `done`, `postponed`. Status is the folder name and is never duplicated in `desc.md`.
+- Five fixed statuses: `backlog`, `todo`, `in-progress`, `done`, `postponed`. Status is the folder name and is never duplicated in `desc.md`.
 - Frontend: React + TypeScript + Vite, built into `internal/web/dist` and embedded with `//go:embed dist`. `go build -o tt ./cmd` must succeed without a running Vite dev server.
 - Not in v1, do not add "for later": auth, multi-user, network access, TUI, mobile, configurable columns, sprints/epics/estimates/time-tracking, GitHub/Jira sync, comments, task history, git integration, archiving.
 
@@ -78,6 +78,7 @@ Rules:
 - `desc.md` = YAML frontmatter + markdown body.
 - Round-trip: unknown frontmatter keys are preserved as-is on rewrite; the body is preserved byte-for-byte when not edited.
 - Attachment links in the body are relative (`screenshot-01.png`), so the agent and any markdown viewer open them without the server.
+- Uploads made before the task exists are staged in `os.TempDir()/tasktracker-staging/<token>`; `Create` copies them into the new task folder and removes the staging folder. Folders older than 24 hours are swept on the next upload.
 - Writes are atomic: `desc.md.tmp` → `fsync` → `os.Rename`.
 - A move is `os.Rename` of the task folder (single filesystem, atomic), then an `order` update in `desc.md`.
 - Computed fields are never written to disk.

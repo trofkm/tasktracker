@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, type KeyboardEventHandler, type PointerEventHandler } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import type { Task } from './types'
@@ -8,37 +8,33 @@ interface TaskCardProps {
   task: Task
   disabled: boolean
   highlighted: boolean
-  dimmed: boolean
   onOpen: (id: string) => void
   onHover: (id: string | null) => void
 }
 
-export const TaskCard = memo(function TaskCard({
-  task,
-  disabled,
-  highlighted,
-  dimmed,
-  onOpen,
-  onHover,
-}: TaskCardProps) {
+export const TaskCard = memo(function TaskCard({ task, disabled, highlighted, onOpen, onHover }: TaskCardProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: taskSortableID(task),
     disabled,
   })
-  const className = ['card', `priority-${task.priority}`, highlighted ? 'related' : '', dimmed ? 'dimmed' : '']
-    .filter(Boolean)
-    .join(' ')
+  const className = ['card', `priority-${task.priority}`, highlighted ? 'related' : ''].filter(Boolean).join(' ')
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
     opacity: isDragging ? 0.45 : undefined,
   }
+  // dnd-kit types listeners loosely; each one is bound to the element that owns it.
+  const startPointerDrag = listeners?.onPointerDown as PointerEventHandler<HTMLElement> | undefined
+  const startKeyboardDrag = listeners?.onKeyDown as KeyboardEventHandler<HTMLButtonElement> | undefined
 
   return (
     <article
       ref={setNodeRef}
       style={style}
       className={className}
+      // The pointer drag starts anywhere on the card; the handle keeps the
+      // keyboard activation and the visible affordance.
+      onPointerDown={startPointerDrag}
       onMouseEnter={() => onHover(task.id)}
       onMouseLeave={() => onHover(null)}
     >
@@ -50,7 +46,7 @@ export const TaskCard = memo(function TaskCard({
           aria-label={`Move ${task.id}`}
           onClick={(event) => event.stopPropagation()}
           {...attributes}
-          {...listeners}
+          onKeyDown={startKeyboardDrag}
         >
           ⋮⋮
         </button>

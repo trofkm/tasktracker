@@ -26,6 +26,7 @@ import (
 type Status string
 
 const (
+	StatusBacklog    Status = "backlog"
 	StatusTodo       Status = "todo"
 	StatusInProgress Status = "in-progress"
 	StatusDone       Status = "done"
@@ -111,7 +112,8 @@ func ValidID(id string) bool { return idPattern.MatchString(id) }
 
 // Store holds the task index. The mutex guards the index and every write.
 type Store struct {
-	root string
+	root        string
+	stagingRoot string
 
 	mu       sync.RWMutex
 	byID     map[string][]*Task
@@ -122,7 +124,7 @@ type Store struct {
 
 // New returns an empty store rooted at root.
 func New(root string, options ...Option) *Store {
-	store := &Store{root: root}
+	store := &Store{root: root, stagingRoot: filepath.Join(os.TempDir(), stagingDirName)}
 	for _, option := range options {
 		option(store)
 	}
@@ -584,7 +586,7 @@ func less(a, b *Task) bool {
 }
 
 func statuses() []Status {
-	return []Status{StatusTodo, StatusInProgress, StatusDone, StatusPostponed}
+	return []Status{StatusBacklog, StatusTodo, StatusInProgress, StatusDone, StatusPostponed}
 }
 
 func hashBytes(data []byte) string {
@@ -602,6 +604,8 @@ type CreateInput struct {
 	Status    Status
 	Parent    string
 	BlockedBy []string
+	// Staged is an upload token whose files move into the new task folder.
+	Staged string
 }
 
 // UpdateInput carries only the fields a PATCH wants to change.
@@ -640,7 +644,7 @@ const (
 // ValidStatus reports whether status is one of the four columns.
 func ValidStatus(status Status) bool {
 	switch status {
-	case StatusTodo, StatusInProgress, StatusDone, StatusPostponed:
+	case StatusBacklog, StatusTodo, StatusInProgress, StatusDone, StatusPostponed:
 		return true
 	}
 	return false
@@ -713,8 +717,22 @@ func (s *Store) Create(input CreateInput) (Task, error) {
 	if err != nil {
 		return Task{}, cleanupFolder(dir, err)
 	}
+	stagedDir := ""
+	if input.Staged != "" {
+		resolved, err := s.stagingDir(input.Staged)
+		if err != nil {
+			return Task{}, cleanupFolder(dir, err)
+		}
+		if err := copyStagedFiles(resolved, dir); err != nil {
+			return Task{}, cleanupFolder(dir, err)
+		}
+		stagedDir = resolved
+	}
 	if err := writeFileAtomic(filepath.Join(dir, descFileName), data); err != nil {
 		return Task{}, cleanupFolder(dir, err)
+	}
+	if stagedDir != "" {
+		discardStaging(stagedDir)
 	}
 
 	if err := s.reload(); err != nil {
@@ -1332,6 +1350,20 @@ func (s *Store) AddAttachments(id string, uploads []AttachmentUpload) ([]string,
 	}
 	dir := s.taskDir(task)
 
+	names, err := writeAttachments(dir, uploads)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := s.reload(); err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+// writeAttachments sanitizes uploads into dir and removes what it wrote when a
+// later file fails.
+func writeAttachments(dir string, uploads []AttachmentUpload) ([]string, error) {
 	names := make([]string, 0, len(uploads))
 	written := make([]string, 0, len(uploads))
 	for _, upload := range uploads {
@@ -1355,10 +1387,6 @@ func (s *Store) AddAttachments(id string, uploads []AttachmentUpload) ([]string,
 		}
 		names = append(names, unique)
 		written = append(written, path)
-	}
-
-	if err := s.reload(); err != nil {
-		return nil, err
 	}
 	return names, nil
 }
@@ -1413,6 +1441,10 @@ func (s *Store) OpenAttachment(id, name string) (io.ReadSeekCloser, Attachment, 
 	if err != nil {
 		return nil, Attachment{}, err
 	}
+	return openAttachmentFile(path, name)
+}
+
+func openAttachmentFile(path, name string) (io.ReadSeekCloser, Attachment, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

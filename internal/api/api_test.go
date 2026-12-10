@@ -35,6 +35,10 @@ type fakeStore struct {
 	addAttachmentsFunc   func(string, []store.AttachmentUpload) ([]string, error)
 	deleteAttachmentFunc func(string, string) error
 	openAttachmentFunc   func(string, string) (io.ReadSeekCloser, store.Attachment, error)
+
+	stageAttachmentsFunc     func(string, []store.AttachmentUpload) ([]string, error)
+	deleteStagedFunc         func(string, string) error
+	openStagedAttachmentFunc func(string, string) (io.ReadSeekCloser, store.Attachment, error)
 }
 
 func (f fakeStore) Board() store.Board { return f.board }
@@ -96,6 +100,27 @@ func (f fakeStore) DeleteAttachment(id, name string) error {
 func (f fakeStore) OpenAttachment(id, name string) (io.ReadSeekCloser, store.Attachment, error) {
 	if f.openAttachmentFunc != nil {
 		return f.openAttachmentFunc(id, name)
+	}
+	return nil, store.Attachment{}, store.ErrNotFound
+}
+
+func (f fakeStore) StageAttachments(token string, uploads []store.AttachmentUpload) ([]string, error) {
+	if f.stageAttachmentsFunc != nil {
+		return f.stageAttachmentsFunc(token, uploads)
+	}
+	return nil, nil
+}
+
+func (f fakeStore) DeleteStagedAttachment(token, name string) error {
+	if f.deleteStagedFunc != nil {
+		return f.deleteStagedFunc(token, name)
+	}
+	return nil
+}
+
+func (f fakeStore) OpenStagedAttachment(token, name string) (io.ReadSeekCloser, store.Attachment, error) {
+	if f.openStagedAttachmentFunc != nil {
+		return f.openStagedAttachmentFunc(token, name)
 	}
 	return nil, store.Attachment{}, store.ErrNotFound
 }
@@ -371,25 +396,36 @@ func pngBytes() []byte {
 	return append([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}, make([]byte, 16)...)
 }
 
-func newAttachmentHandler(t *testing.T, maxUpload int64) http.Handler {
+func newStoreHandler(t *testing.T, maxUpload int64, options ...store.Option) (http.Handler, *store.Store) {
 	t.Helper()
-	tasks := store.New(t.TempDir())
+	tasks := store.New(t.TempDir(), options...)
 	if err := tasks.Reload(); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
-	if _, err := tasks.Create(store.CreateInput{Title: "With files"}); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	return New(Config{
+	handler := New(Config{
 		Store:          tasks,
 		AllowedHosts:   []string{testHost},
 		AllowedOrigins: []string{testOrigin},
 		MaxUpload:      maxUpload,
 		Assets:         fstest.MapFS{indexFile: &fstest.MapFile{Data: []byte("ok")}},
 	})
+	return handler, tasks
+}
+
+func newAttachmentHandler(t *testing.T, maxUpload int64) http.Handler {
+	t.Helper()
+	handler, tasks := newStoreHandler(t, maxUpload)
+	if _, err := tasks.Create(store.CreateInput{Title: "With files"}); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	return handler
 }
 
 func uploadAttachment(t *testing.T, handler http.Handler, filename string, data []byte) *httptest.ResponseRecorder {
+	return uploadTo(t, handler, "/api/tasks/TASK-0001/attachments", filename, data)
+}
+
+func uploadTo(t *testing.T, handler http.Handler, target, filename string, data []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -404,7 +440,7 @@ func uploadAttachment(t *testing.T, handler http.Handler, filename string, data 
 		t.Fatalf("close writer: %v", err)
 	}
 
-	request := httptest.NewRequest(http.MethodPost, "/api/tasks/TASK-0001/attachments", &body)
+	request := httptest.NewRequest(http.MethodPost, target, &body)
 	request.Host = testHost
 	request.Header.Set("Origin", testOrigin)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
@@ -714,5 +750,86 @@ func TestRelationsLifecycle(t *testing.T) {
 	}
 	if remaining.Parent != "" || len(remaining.BlockedBy) != 0 {
 		t.Errorf("references were not cleaned: %+v", remaining)
+	}
+}
+
+const testUploadToken = "0123456789abcdef0123456789abcdef"
+
+func newStagingHandler(t *testing.T) (http.Handler, *store.Store, string) {
+	t.Helper()
+	staging := t.TempDir()
+	handler, tasks := newStoreHandler(t, 1<<20, store.WithStagingRoot(staging))
+	return handler, tasks, staging
+}
+
+func TestStagedUploadLifecycle(t *testing.T) {
+	handler, _, staging := newStagingHandler(t)
+
+	created := uploadTo(t, handler, "/api/uploads/"+testUploadToken, "My Shot.PNG", pngBytes())
+	if created.Code != http.StatusCreated {
+		t.Fatalf("stage status = %d, want 201: %s", created.Code, created.Body)
+	}
+	var payload struct {
+		Names []string `json:"names"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode stage response: %v", err)
+	}
+	if len(payload.Names) != 1 || payload.Names[0] != "my-shot.png" {
+		t.Fatalf("names = %v, want [my-shot.png]", payload.Names)
+	}
+
+	served := do(t, handler, http.MethodGet, "/api/uploads/"+testUploadToken+"/my-shot.png", testHost)
+	if served.Code != http.StatusOK {
+		t.Fatalf("serve status = %d, want 200: %s", served.Code, served.Body)
+	}
+	if got := served.Header().Get("Content-Type"); got != "image/png" {
+		t.Errorf("content-type = %q, want image/png", got)
+	}
+
+	body := `{"title":"Staged","status":"todo","body":"![](my-shot.png)","stage":"` + testUploadToken + `"}`
+	response := doJSON(t, handler, http.MethodPost, "/api/tasks", body, nil)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201: %s", response.Code, response.Body)
+	}
+	var task store.Task
+	if err := json.Unmarshal(response.Body.Bytes(), &task); err != nil {
+		t.Fatalf("decode created task: %v", err)
+	}
+	if len(task.Attachments) != 1 || task.Attachments[0].Name != "my-shot.png" {
+		t.Fatalf("attachments = %+v, want my-shot.png", task.Attachments)
+	}
+	if _, err := os.Stat(filepath.Join(staging, testUploadToken)); !os.IsNotExist(err) {
+		t.Errorf("staging folder survived the create: %v", err)
+	}
+	if served := do(t, handler, http.MethodGet, "/api/tasks/"+task.ID+"/files/my-shot.png", testHost); served.Code != http.StatusOK {
+		t.Errorf("task attachment status = %d, want 200", served.Code)
+	}
+}
+
+func TestStagedAttachmentDelete(t *testing.T) {
+	handler, _, staging := newStagingHandler(t)
+
+	if created := uploadTo(t, handler, "/api/uploads/"+testUploadToken, "shot.png", pngBytes()); created.Code != http.StatusCreated {
+		t.Fatalf("stage status = %d, want 201: %s", created.Code, created.Body)
+	}
+	deleted := doWithOrigin(t, handler, http.MethodDelete, "/api/uploads/"+testUploadToken+"/shot.png")
+	if deleted.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d, want 204: %s", deleted.Code, deleted.Body)
+	}
+	if _, err := os.Stat(filepath.Join(staging, testUploadToken, "shot.png")); !os.IsNotExist(err) {
+		t.Errorf("staged file survived the delete: %v", err)
+	}
+	if served := do(t, handler, http.MethodGet, "/api/uploads/"+testUploadToken+"/shot.png", testHost); served.Code != http.StatusNotFound {
+		t.Errorf("serve status = %d, want 404", served.Code)
+	}
+}
+
+func TestStagedUploadRejectsInvalidToken(t *testing.T) {
+	handler, _, _ := newStagingHandler(t)
+
+	response := uploadTo(t, handler, "/api/uploads/short", "shot.png", pngBytes())
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", response.Code, response.Body)
 	}
 }

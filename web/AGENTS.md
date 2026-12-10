@@ -19,7 +19,7 @@ every version. No UI kit is required; do not add one for convenience.
 - API request/response types live in `src/api.ts` and are hand-typed to match
   the Go model in `internal/store` (`Task`, `Attachment`, `Progress`) and the
   `{"error", "code"}` shape.
-- `Status` is a string union (`'todo' | 'in-progress' | 'done' | 'postponed'`),
+- `Status` is a string union (`'backlog' | 'todo' | 'in-progress' | 'done' | 'postponed'`),
   not an enum. `satisfies` over `as`; union types over enums.
 
 ## React
@@ -68,6 +68,12 @@ every version. No UI kit is required; do not add one for convenience.
 ## Drag and drop
 
 - `@dnd-kit` only. Sensors are configured once at the board level.
+- The whole card starts a pointer drag; the `⋮⋮` button is the keyboard
+  activator and the visible affordance. A plain click still opens the task.
+- Collision is lane-based (`boardCollision`): the column whose horizontal span
+  is under the pointer wins, even below a short column's content, and only its
+  cards compete for the insert position. `closestCorners` alone keeps the
+  drag's own column because the card hangs left of the pointer.
 - The card under the pointer is the `DragOverlay` clone (`TaskCardPreview`), not
   the sortable item: a sortable item loses its transform once the pointer leaves
   its column, so the drag would show nothing over the target column. The source
@@ -92,6 +98,9 @@ every version. No UI kit is required; do not add one for convenience.
 - Unknown or broken links render as text — no crash, no silent drop.
 - Clipboard paste and file drop upload through `api.ts`; for images insert the
   relative markdown link at the cursor, not an absolute API URL.
+- Files attached in the create dialog are staged through `/api/uploads/{token}`
+  and the token rides the create request. `TaskAttachments` takes `urlFor(name)`
+  so previews work before the task exists.
 
 ## State and URL
 
@@ -105,7 +114,7 @@ every version. No UI kit is required; do not add one for convenience.
 
 - Colors, spacing and radii come from theme tokens defined once. No hex
   literals scattered through components.
-- `cn()` (or the CSS-module equivalent) for conditional classes; no class-soup
+- `cn(`'backlog' | 'todo' | 'in-progress' | 'done' | 'postponed'`)` (or the CSS-module equivalent) for conditional classes; no class-soup
   ternaries.
 - No inline `style` except values that are genuinely dynamic (progress width,
   drag transform).

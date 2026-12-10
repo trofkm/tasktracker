@@ -26,7 +26,7 @@ func TestInitCreatesTreeAndAgentBlock(t *testing.T) {
 		t.Fatalf("Init: %v", err)
 	}
 
-	for _, status := range []string{"todo", "in-progress", "done", "postponed"} {
+	for _, status := range []string{"backlog", "todo", "in-progress", "done", "postponed"} {
 		info, err := os.Stat(filepath.Join(root, status))
 		if err != nil || !info.IsDir() {
 			t.Errorf("status folder %q is missing: %v", status, err)

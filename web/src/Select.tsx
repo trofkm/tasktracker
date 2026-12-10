@@ -25,6 +25,12 @@ export function Select({ value, options, onChange, ariaLabel }: SelectProps) {
     options.findIndex((option) => option.value === value),
   )
   const selected = options[selectedIndex]
+  // The widest option is rendered invisibly so the button keeps one width while
+  // the selection changes.
+  const widest = options.reduce<string>(
+    (label, option) => (option.label.length > label.length ? option.label : label),
+    '',
+  )
 
   useEffect(() => {
     if (!open) {
@@ -107,7 +113,12 @@ export function Select({ value, options, onChange, ariaLabel }: SelectProps) {
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={onKeyDown}
       >
-        <span className="select-value">{selected?.label ?? ''}</span>
+        <span className="select-labels">
+          <span className="select-value">{selected?.label ?? ''}</span>
+          <span className="select-sizer" aria-hidden="true">
+            {widest}
+          </span>
+        </span>
         <span className="select-arrow" aria-hidden="true">
           ▾
         </span>

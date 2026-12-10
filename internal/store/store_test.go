@@ -124,6 +124,24 @@ func TestBoardOrder(t *testing.T) {
 	}
 }
 
+func TestBacklogColumn(t *testing.T) {
+	root := t.TempDir()
+	writeTask(t, root, StatusBacklog, "TASK-0001", "title: Idea\n", "")
+
+	tasks := New(root)
+	if err := tasks.Reload(); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+
+	column := tasks.Board().Columns[StatusBacklog]
+	if got := taskIDs(column); len(got) != 1 || got[0] != "TASK-0001" {
+		t.Errorf("backlog column = %v, want TASK-0001", got)
+	}
+	if !ValidStatus(StatusBacklog) {
+		t.Error("ValidStatus rejects backlog")
+	}
+}
+
 func TestMissingDesc(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, string(StatusTodo), "TASK-0001")

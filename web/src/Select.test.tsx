@@ -67,6 +67,18 @@ describe('Select', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
 
+  it('keeps the width stable across selections', () => {
+    const options = [
+      { value: '', label: 'Any' },
+      { value: 'low', label: 'low' },
+      { value: 'critical', label: 'critical' },
+    ]
+    render(<Select value="low" options={options} ariaLabel="Priority" onChange={() => {}} />)
+
+    const sizer = screen.getByRole('combobox', { name: 'Priority' }).querySelector('.select-sizer')
+    expect(sizer).toHaveTextContent('critical')
+  })
+
   it('closes when the click lands outside', async () => {
     const user = userEvent.setup()
     setup()

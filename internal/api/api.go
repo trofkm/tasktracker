@@ -37,6 +37,9 @@ type Store interface {
 	AddAttachments(id string, uploads []store.AttachmentUpload) ([]string, error)
 	DeleteAttachment(id, name string) error
 	OpenAttachment(id, name string) (io.ReadSeekCloser, store.Attachment, error)
+	StageAttachments(token string, uploads []store.AttachmentUpload) ([]string, error)
+	DeleteStagedAttachment(token, name string) error
+	OpenStagedAttachment(token, name string) (io.ReadSeekCloser, store.Attachment, error)
 }
 
 // Config is the set of dependencies and request policy for the API handler.
@@ -72,6 +75,9 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/attachments", h.uploadAttachments)
 	mux.HandleFunc("GET /api/tasks/{id}/files/{name}", h.attachment)
 	mux.HandleFunc("DELETE /api/tasks/{id}/files/{name}", h.deleteAttachment)
+	mux.HandleFunc("POST /api/uploads/{token}", h.stageAttachments)
+	mux.HandleFunc("GET /api/uploads/{token}/{name}", h.stagedAttachment)
+	mux.HandleFunc("DELETE /api/uploads/{token}/{name}", h.deleteStagedAttachment)
 	mux.Handle("/api", http.HandlerFunc(apiNotFound))
 	mux.Handle("/api/", http.HandlerFunc(apiNotFound))
 	mux.Handle("/", spaHandler(cfg.Assets))
@@ -106,6 +112,7 @@ type createRequest struct {
 	Status    store.Status `json:"status"`
 	Parent    string       `json:"parent"`
 	BlockedBy []string     `json:"blockedBy"`
+	Stage     string       `json:"stage"`
 }
 
 func (h *handler) createTask(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +130,7 @@ func (h *handler) createTask(w http.ResponseWriter, r *http.Request) {
 		Status:    body.Status,
 		Parent:    body.Parent,
 		BlockedBy: body.BlockedBy,
+		Staged:    body.Stage,
 	})
 	if err != nil {
 		writeStoreError(w, err, task)
@@ -235,16 +243,47 @@ func (h *handler) uploadAttachments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_request", "invalid task id")
 		return
 	}
+	uploads, ok := h.readUploads(w, r)
+	if !ok {
+		return
+	}
+	names, err := h.store.AddAttachments(id, uploads)
+	if err != nil {
+		writeStoreError(w, err, store.Task{})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string][]string{"names": names})
+}
+
+func (h *handler) stageAttachments(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	if !store.ValidUploadToken(token) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid upload token")
+		return
+	}
+	uploads, ok := h.readUploads(w, r)
+	if !ok {
+		return
+	}
+	names, err := h.store.StageAttachments(token, uploads)
+	if err != nil {
+		writeStoreError(w, err, store.Task{})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string][]string{"names": names})
+}
+
+func (h *handler) readUploads(w http.ResponseWriter, r *http.Request) ([]store.AttachmentUpload, bool) {
 	if h.maxUpload <= 0 {
 		writeError(w, http.StatusInternalServerError, "internal", "upload limit is not configured")
-		return
+		return nil, false
 	}
 
 	r.Body = http.MaxBytesReader(w, r.Body, h.maxUpload*maxFilesPerRequest+multipartSlack)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("invalid multipart body: %v", err))
-		return
+		return nil, false
 	}
 
 	uploads := make([]store.AttachmentUpload, 0)
@@ -255,22 +294,22 @@ func (h *handler) uploadAttachments(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			writeMultipartError(w, err)
-			return
+			return nil, false
 		}
 		if part.FormName() != "file" {
 			if closeErr := part.Close(); closeErr != nil {
 				writeError(w, http.StatusBadRequest, "bad_request", closeErr.Error())
-				return
+				return nil, false
 			}
 			continue
 		}
 		if len(uploads) >= maxFilesPerRequest {
 			if closeErr := part.Close(); closeErr != nil {
 				writeError(w, http.StatusBadRequest, "bad_request", closeErr.Error())
-				return
+				return nil, false
 			}
 			writeError(w, http.StatusBadRequest, "bad_request", "too many files")
-			return
+			return nil, false
 		}
 
 		name := part.FileName()
@@ -278,15 +317,15 @@ func (h *handler) uploadAttachments(w http.ResponseWriter, r *http.Request) {
 		closeErr := part.Close()
 		if readErr != nil {
 			writeMultipartError(w, readErr)
-			return
+			return nil, false
 		}
 		if closeErr != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", closeErr.Error())
-			return
+			return nil, false
 		}
 		if int64(len(data)) > h.maxUpload {
 			writeError(w, http.StatusRequestEntityTooLarge, "too_large", "attachment exceeds the upload limit")
-			return
+			return nil, false
 		}
 		if name == "" || name == "blob" {
 			name = "screenshot-" + time.Now().Format("20060102-150405") + ".png"
@@ -296,14 +335,9 @@ func (h *handler) uploadAttachments(w http.ResponseWriter, r *http.Request) {
 
 	if len(uploads) == 0 {
 		writeError(w, http.StatusBadRequest, "bad_request", "no files uploaded")
-		return
+		return nil, false
 	}
-	names, err := h.store.AddAttachments(id, uploads)
-	if err != nil {
-		writeStoreError(w, err, store.Task{})
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string][]string{"names": names})
+	return uploads, true
 }
 
 func (h *handler) attachment(w http.ResponseWriter, r *http.Request) {
@@ -317,6 +351,24 @@ func (h *handler) attachment(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, store.Task{})
 		return
 	}
+	serveAttachment(w, r, file, attachment)
+}
+
+func (h *handler) stagedAttachment(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	if !store.ValidUploadToken(token) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid upload token")
+		return
+	}
+	file, attachment, err := h.store.OpenStagedAttachment(token, r.PathValue("name"))
+	if err != nil {
+		writeStoreError(w, err, store.Task{})
+		return
+	}
+	serveAttachment(w, r, file, attachment)
+}
+
+func serveAttachment(w http.ResponseWriter, r *http.Request, file io.ReadSeekCloser, attachment store.Attachment) {
 	defer func() {
 		if closeErr := file.Close(); closeErr != nil {
 			slog.Warn("close attachment", "name", attachment.Name, "error", closeErr)
@@ -338,6 +390,19 @@ func (h *handler) attachment(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disposition, attachment.Name))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, attachment.Name, attachment.ModTime, file)
+}
+
+func (h *handler) deleteStagedAttachment(w http.ResponseWriter, r *http.Request) {
+	token := r.PathValue("token")
+	if !store.ValidUploadToken(token) {
+		writeError(w, http.StatusBadRequest, "bad_request", "invalid upload token")
+		return
+	}
+	if err := h.store.DeleteStagedAttachment(token, r.PathValue("name")); err != nil {
+		writeStoreError(w, err, store.Task{})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) deleteAttachment(w http.ResponseWriter, r *http.Request) {

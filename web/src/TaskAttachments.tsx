@@ -1,9 +1,8 @@
 import { useRef, useState } from 'react'
-import { attachmentURL } from './api'
 import type { Attachment } from './types'
 
 interface TaskAttachmentsProps {
-  taskID: string
+  urlFor: (name: string) => string
   attachments: Attachment[]
   uploading: boolean
   error: string | null
@@ -11,7 +10,7 @@ interface TaskAttachmentsProps {
   onRemove: (name: string) => void
 }
 
-export function TaskAttachments({ taskID, attachments, uploading, error, onUpload, onRemove }: TaskAttachmentsProps) {
+export function TaskAttachments({ urlFor, attachments, uploading, error, onUpload, onRemove }: TaskAttachmentsProps) {
   const [preview, setPreview] = useState<Attachment | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -56,7 +55,7 @@ export function TaskAttachments({ taskID, attachments, uploading, error, onUploa
                     aria-label={`Preview ${attachment.name}`}
                     onClick={() => setPreview(attachment)}
                   >
-                    <img src={attachmentURL(taskID, attachment.name)} alt={attachment.name} loading="lazy" />
+                    <img src={urlFor(attachment.name)} alt={attachment.name} loading="lazy" />
                   </button>
                 ) : null}
                 <div className="attachment-meta">
@@ -64,7 +63,7 @@ export function TaskAttachments({ taskID, attachments, uploading, error, onUploa
                   <span className="attachment-size">{formatBytes(attachment.size)}</span>
                 </div>
                 <div className="attachment-actions">
-                  <a href={attachmentURL(taskID, attachment.name)} download={attachment.name}>
+                  <a href={urlFor(attachment.name)} download={attachment.name}>
                     Download
                   </a>
                   <button type="button" onClick={() => onRemove(attachment.name)} disabled={uploading}>
@@ -79,7 +78,7 @@ export function TaskAttachments({ taskID, attachments, uploading, error, onUploa
 
       {preview ? (
         <div className="overlay lightbox" role="presentation" onClick={() => setPreview(null)}>
-          <img src={attachmentURL(taskID, preview.name)} alt={preview.name} />
+          <img src={urlFor(preview.name)} alt={preview.name} />
           <button
             type="button"
             className="icon-button lightbox-close"

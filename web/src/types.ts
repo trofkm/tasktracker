@@ -1,4 +1,4 @@
-export type Status = 'todo' | 'in-progress' | 'done' | 'postponed'
+export type Status = 'backlog' | 'todo' | 'in-progress' | 'done' | 'postponed'
 
 export interface Attachment {
   name: string

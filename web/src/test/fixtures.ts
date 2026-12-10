@@ -1,3 +1,4 @@
+import { TASK_STATUSES } from '../taskFields'
 import type { Board, Status, Task } from '../types'
 
 type TaskSeed = Partial<Task> & Pick<Task, 'id' | 'status'>
@@ -28,12 +29,11 @@ export function makeTask(seed: TaskSeed): Task {
 }
 
 export function makeColumns(lists: Partial<Record<Status, Task[]>>): Record<Status, Task[]> {
-  return {
-    todo: lists.todo ?? [],
-    'in-progress': lists['in-progress'] ?? [],
-    done: lists.done ?? [],
-    postponed: lists.postponed ?? [],
+  const columns = {} as Record<Status, Task[]>
+  for (const status of TASK_STATUSES) {
+    columns[status] = lists[status] ?? []
   }
+  return columns
 }
 
 export function makeBoard(lists: Partial<Record<Status, Task[]>>, root = '.tasktracker'): Board {

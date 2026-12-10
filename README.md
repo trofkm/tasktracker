@@ -8,6 +8,7 @@ Tasks are folders, status is the folder name.
 
 ```
 .tasktracker/
+  backlog/
   todo/TASK-0007/{desc.md, screenshot-01.png}
   in-progress/TASK-0003/desc.md
   done/TASK-0001/desc.md

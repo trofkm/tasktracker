@@ -12,11 +12,15 @@ import remarkGfm from 'remark-gfm'
 import type { Attachment, Status, Task } from './types'
 import {
   ApiError,
+  attachmentURL,
   createTask,
   deleteAttachment,
+  deleteStagedAttachment,
   deleteTask,
   fetchDeleteImpact,
   fetchTask,
+  stageAttachments,
+  stagedAttachmentURL,
   updateTask,
   uploadAttachments,
   type CreateTaskInput,
@@ -190,6 +194,15 @@ interface FormState {
   blockedBy: string[]
 }
 
+interface AttachmentTarget {
+  /** Stores files and returns the names they were saved under. */
+  upload: (files: File[]) => Promise<string[]>
+  remove: (name: string) => Promise<void>
+  urlFor: (name: string) => string
+  /** Upload token for the create request; empty while editing a task. */
+  stage: string | undefined
+}
+
 interface TaskFormProps {
   mode: 'create' | 'edit'
   initial?: Task
@@ -250,7 +263,7 @@ function parseLabels(value: string): string[] {
     .filter((label) => label.length > 0)
 }
 
-function toCreateInput(form: FormState): CreateTaskInput {
+function toCreateInput(form: FormState, stage?: string): CreateTaskInput {
   return {
     title: form.title.trim(),
     type: form.type,
@@ -260,6 +273,7 @@ function toCreateInput(form: FormState): CreateTaskInput {
     status: form.status,
     parent: form.parent || undefined,
     blockedBy: form.blockedBy,
+    stage,
   }
 }
 
@@ -299,9 +313,24 @@ function TaskForm({
   const queryClient = useQueryClient()
   const taskID = initial?.id
   const [attachments, setAttachments] = useState<Attachment[]>(initial?.attachments ?? [])
+  // Uploads wait in a staging folder while the task does not exist yet.
+  const [uploadToken] = useState(newUploadToken)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const attachmentTarget: AttachmentTarget = taskID
+    ? {
+        upload: (files) => uploadAttachments(taskID, files),
+        remove: (name) => deleteAttachment(taskID, name),
+        urlFor: (name) => attachmentURL(taskID, name),
+        stage: undefined,
+      }
+    : {
+        upload: (files) => stageAttachments(uploadToken, files),
+        remove: (name) => deleteStagedAttachment(uploadToken, name),
+        urlFor: (name) => stagedAttachmentURL(uploadToken, name),
+        stage: uploadToken,
+      }
 
   const dirty = !sameForm(form, baseline)
   useEffect(() => {
@@ -344,7 +373,7 @@ function TaskForm({
       return
     }
     if (mode === 'create') {
-      create.mutate(toCreateInput(form))
+      create.mutate(toCreateInput(form, attachments.length > 0 ? attachmentTarget.stage : undefined))
       return
     }
     if (!initial) {
@@ -437,14 +466,14 @@ function TaskForm({
   }
 
   const uploadFiles = async (files: File[], insert: 'cursor' | 'append' | 'none') => {
-    if (!taskID || files.length === 0) {
+    if (files.length === 0) {
       return
     }
     setUploading(true)
     setUploadError(null)
     const cursor = insert === 'cursor' ? (textareaRef.current?.selectionStart ?? null) : null
     try {
-      const names = await uploadAttachments(taskID, files)
+      const names = await attachmentTarget.upload(files)
       const uploaded: Attachment[] = names.map((name, index) => {
         const file = files[index]
         return {
@@ -484,7 +513,9 @@ function TaskForm({
       }
 
       void queryClient.invalidateQueries({ queryKey: ['board'] })
-      void queryClient.invalidateQueries({ queryKey: ['task', taskID] })
+      if (taskID) {
+        void queryClient.invalidateQueries({ queryKey: ['task', taskID] })
+      }
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : 'upload failed')
     } finally {
@@ -493,25 +524,25 @@ function TaskForm({
   }
 
   const removeAttachment = async (name: string) => {
-    if (!taskID) {
-      return
-    }
     setUploadError(null)
     try {
-      await deleteAttachment(taskID, name)
-      setAttachments((current) => current.filter((attachment) => attachment.name !== name))
-      void queryClient.invalidateQueries({ queryKey: ['board'] })
-      void queryClient.invalidateQueries({ queryKey: ['task', taskID] })
+      await attachmentTarget.remove(name)
     } catch (error) {
-      setUploadError(error instanceof Error ? error.message : 'delete failed')
+      // A file the agent already removed is gone either way: drop it locally.
+      if (!(error instanceof ApiError) || error.status !== 404) {
+        setUploadError(error instanceof Error ? error.message : 'delete failed')
+        return
+      }
+    }
+    setAttachments((current) => current.filter((attachment) => attachment.name !== name))
+    void queryClient.invalidateQueries({ queryKey: ['board'] })
+    if (taskID) {
+      void queryClient.invalidateQueries({ queryKey: ['task', taskID] })
     }
   }
 
   const handleDrop = (event: DragEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!taskID) {
-      return
-    }
     const files = Array.from(event.dataTransfer.files)
     if (files.length > 0) {
       void uploadFiles(files, 'append')
@@ -519,9 +550,6 @@ function TaskForm({
   }
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!taskID) {
-      return
-    }
     const files = Array.from(event.clipboardData.files)
     if (!files.some((file) => file.type.startsWith('image/'))) {
       return
@@ -539,7 +567,7 @@ function TaskForm({
         {children}
       </a>
     ),
-    img: ({ src, alt }) => <AttachmentImage src={src} alt={alt} taskID={initial?.id} />,
+    img: ({ src, alt }) => <AttachmentImage src={src} alt={alt} urlFor={attachmentTarget.urlFor} />,
   }
 
   return (
@@ -666,16 +694,14 @@ function TaskForm({
         )}
       </div>
 
-      {taskID ? (
-        <TaskAttachments
-          taskID={taskID}
-          attachments={attachments}
-          uploading={uploading}
-          error={uploadError}
-          onUpload={(files) => void uploadFiles(files, 'none')}
-          onRemove={(name) => void removeAttachment(name)}
-        />
-      ) : null}
+      <TaskAttachments
+        urlFor={attachmentTarget.urlFor}
+        attachments={attachments}
+        uploading={uploading}
+        error={uploadError}
+        onUpload={(files) => void uploadFiles(files, 'none')}
+        onRemove={(name) => void removeAttachment(name)}
+      />
 
       <TaskRelations
         tasks={tasks}
@@ -724,25 +750,21 @@ function TaskForm({
   )
 }
 
-function AttachmentImage({ src, alt, taskID }: { src?: string; alt?: string; taskID?: string }) {
+function AttachmentImage({ src, alt, urlFor }: { src?: string; alt?: string; urlFor: (name: string) => string }) {
   if (!src) {
     return alt ? <span>{alt}</span> : null
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(src)) {
     return <img src={src} alt={alt ?? ''} loading="lazy" />
   }
-  if (!taskID) {
-    return alt ? <span>{alt}</span> : null
-  }
   const name = src.replace(/^\.\//, '')
   if (name.includes('/') || name.includes('..')) {
     return alt ? <span>{alt}</span> : null
   }
-  return (
-    <img
-      src={`/api/tasks/${encodeURIComponent(taskID)}/files/${encodeURIComponent(name)}`}
-      alt={alt ?? name}
-      loading="lazy"
-    />
-  )
+  return <img src={urlFor(name)} alt={alt ?? name} loading="lazy" />
+}
+
+function newUploadToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
